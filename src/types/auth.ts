@@ -35,6 +35,7 @@ export interface HealthStatus {
   ok: boolean;
   serverConfigured: boolean;
   clientConfigured: boolean;
+  hasDeveloper: boolean;
   serverTime: ServerTimePayload;
 }
 

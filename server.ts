@@ -184,13 +184,163 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   // 1. Health & status konfigurasi
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
+    const serverReady = isSupabaseServerReady();
+    let hasDeveloper = false;
+
+    if (serverReady) {
+      try {
+        const admin = getSupabaseAdmin();
+        const { count, error } = await admin
+          .from('profiles')
+          .select('id', { count: 'exact', head: true })
+          .eq('role', 'developer');
+        if (!error) {
+          hasDeveloper = (count ?? 0) > 0;
+        }
+      } catch {
+        hasDeveloper = false;
+      }
+    }
+
     res.json({
       ok: true,
-      serverConfigured: isSupabaseServerReady(),
+      serverConfigured: serverReady,
       clientConfigured: Boolean(supabaseUrl && supabaseAnonKey),
+      hasDeveloper,
       serverTime: formatTimeZones(new Date()),
     });
+  });
+
+  // 1b. Aktivasi akun Developer pertama kali (terkunci permanen setelah 1 Developer aktif)
+  app.post('/api/auth/bootstrap-developer', async (req, res) => {
+    try {
+      if (!isSupabaseServerReady() || !supabaseAnonKey) {
+        res.status(503).json({
+          error: 'Konfigurasi Supabase belum lengkap. Pastikan Secrets SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, VITE_SUPABASE_URL, dan VITE_SUPABASE_ANON_KEY telah diisi.',
+        });
+        return;
+      }
+
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!password) {
+        res.status(400).json({ error: 'Kata sandi wajib diisi untuk aktivasi Developer.' });
+        return;
+      }
+
+      const devEmail = 'ian.bandaesse24@gmail.com';
+      const admin = getSupabaseAdmin();
+
+      const { count: existingDevCount, error: countErr } = await admin
+        .from('profiles')
+        .select('id', { count: 'exact', head: true })
+        .eq('role', 'developer');
+
+      if (countErr) {
+        res.status(503).json({
+          error: 'Tabel profiles belum tersedia. Jalankan skrip schema.sql di Supabase SQL Editor terlebih dahulu.',
+        });
+        return;
+      }
+
+      if ((existingDevCount ?? 0) > 0) {
+        res.status(403).json({ error: 'Akun Developer sudah diaktifkan. Silakan masuk melalui formulir login.' });
+        return;
+      }
+
+      const authClient = getSupabaseAnonClient();
+      let signInAttempt = await authClient.auth.signInWithPassword({
+        email: devEmail,
+        password,
+      });
+
+      if (signInAttempt.error || !signInAttempt.data.user) {
+        // Cek apakah user sudah ada di auth.users sebelum mencoba membuat baru
+        const { data: listData } = await admin.auth.admin.listUsers({ page: 1, perPage: 200 });
+        const existingAuthUser = listData?.users?.find((u) => u.email?.toLowerCase() === devEmail);
+
+        if (existingAuthUser) {
+          res.status(401).json({
+            error: 'Email ian.bandaesse24@gmail.com sudah terdaftar di Supabase Auth dengan kata sandi lain. Gunakan formulir login biasa dengan kata sandi tersebut.',
+          });
+          return;
+        }
+
+        const { error: createErr } = await admin.auth.admin.createUser({
+          email: devEmail,
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: 'Developer Utama' },
+        });
+
+        if (createErr) {
+          res.status(400).json({
+            error: `Gagal membuat akun di Supabase Auth: ${createErr.message}`,
+          });
+          return;
+        }
+
+        signInAttempt = await authClient.auth.signInWithPassword({
+          email: devEmail,
+          password,
+        });
+      }
+
+      if (signInAttempt.error || !signInAttempt.data.session || !signInAttempt.data.user) {
+        res.status(500).json({ error: 'Akun dibuat, namun gagal memulai sesi login.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: profile, error: insertProfileErr } = await admin
+        .from('profiles')
+        .upsert(
+          {
+            id: signInAttempt.data.user.id,
+            school_id: null,
+            role: 'developer',
+            username: devEmail,
+            email: devEmail,
+            full_name: 'Developer Utama',
+            is_active: true,
+            must_change_password: true,
+            last_login_at: nowIso,
+          },
+          { onConflict: 'id' }
+        )
+        .select('id, school_id, role, username, email, full_name, nip, phone, avatar_url, is_active, must_change_password, last_login_at')
+        .single();
+
+      if (insertProfileErr || !profile) {
+        res.status(500).json({ error: 'Gagal menyimpan profil Developer ke database.' });
+        return;
+      }
+
+      await admin.from('activity_logs').insert({
+        school_id: null,
+        actor_id: profile.id,
+        actor_username: profile.username,
+        actor_role: profile.role,
+        action: 'bootstrap_developer',
+        entity_type: 'profiles',
+        entity_id: profile.id,
+        details: { email: devEmail },
+        ip_address: req.ip || null,
+      });
+
+      res.json({
+        session: {
+          access_token: signInAttempt.data.session.access_token,
+          refresh_token: signInAttempt.data.session.refresh_token,
+          expires_at: signInAttempt.data.session.expires_at,
+        },
+        profile,
+        school: null,
+      });
+    } catch (err) {
+      console.error('Bootstrap developer error:', err);
+      res.status(500).json({ error: 'Terjadi kesalahan saat aktivasi akun Developer.' });
+    }
   });
 
   // 2. Waktu server otoritatif

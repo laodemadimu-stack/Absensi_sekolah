@@ -706,27 +706,70 @@ begin
 end $$;
 
 -- ============================================================================
--- 8. SETUP AKUN DEVELOPER PERTAMA (SETELAH BUAT USER DI SUPABASE AUTH)
+-- 8. SETUP AKUN DEVELOPER PERTAMA (ian.bandaesse24@gmail.com)
 -- ============================================================================
--- Langkah:
+-- CATATAN KEAMANAN: Demi keamanan, kata sandi tidak pernah ditulis di dalam skrip.
+--
+-- CARA A (Disarankan - via Supabase Auth Dashboard atau Form Aktivasi di Aplikasi):
 -- 1. Buka Supabase Dashboard -> Authentication -> Users -> Add user -> Create new user
--- 2. Isi Email: ian.bandaesse24@gmail.com dan masukkan kata sandi awal pilihan Anda.
---    Centang "Auto Confirm User".
--- 3. Blok di bawah otomatis menautkan user tersebut ke public.profiles sebagai
---    Developer (jika user sudah dibuat di Auth sebelum menjalankan skrip ini).
+-- 2. Isi Email: ian.bandaesse24@gmail.com, masukkan kata sandi awal Anda, lalu
+--    centang "Auto Confirm User".
+-- 3. Jalankan query sinkronisasi di bawah (sudah aktif otomatis).
+--
+-- CARA B (Langsung via SQL Editor - ganti placeholder password terlebih dahulu):
+-- Hapus tanda komentar (--) pada blok do $$ ... end $$; di bawah lalu ganti
+-- 'GANTI_PASSWORD_AWAL_MIN_6_KARAKTER' dengan kata sandi awal pilihan Anda.
+--
+-- do $$
+-- declare
+--   new_uid uuid := gen_random_uuid();
+--   initial_pw text := 'GANTI_PASSWORD_AWAL_MIN_6_KARAKTER';
+-- begin
+--   if not exists (select 1 from auth.users where lower(email) = 'ian.bandaesse24@gmail.com') then
+--     insert into auth.users (
+--       instance_id, id, aud, role, email, encrypted_password,
+--       email_confirmed_at, raw_app_meta_data, raw_user_meta_data,
+--       created_at, updated_at, confirmation_token, email_change, email_change_token_new, recovery_token
+--     ) values (
+--       '00000000-0000-0000-0000-000000000000',
+--       new_uid,
+--       'authenticated',
+--       'authenticated',
+--       'ian.bandaesse24@gmail.com',
+--       crypt(initial_pw, gen_salt('bf')),
+--       now(),
+--       '{"provider":"email","providers":["email"]}'::jsonb,
+--       '{"full_name":"Developer Utama"}'::jsonb,
+--       now(), now(), '', '', '', ''
+--     );
+--
+--     insert into auth.identities (
+--       id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at
+--     ) values (
+--       gen_random_uuid(),
+--       new_uid,
+--       new_uid::text,
+--       jsonb_build_object('sub', new_uid::text, 'email', 'ian.bandaesse24@gmail.com'),
+--       'email',
+--       now(), now(), now()
+--     );
+--   end if;
+-- end $$;
 
+-- Tautkan user ian.bandaesse24@gmail.com dari auth.users ke public.profiles
 insert into public.profiles (id, school_id, role, username, email, full_name, is_active, must_change_password)
 select
   id,
   null,
   'developer',
-  case when email = 'admin@admin.local' then 'Admin@admin' else email end,
-  email,
+  'ian.bandaesse24@gmail.com',
+  lower(email),
   'Developer Utama',
   true,
   true
 from auth.users
-where lower(email) in ('ian.bandaesse24@gmail.com', 'admin@admin.local')
+where lower(email) = 'ian.bandaesse24@gmail.com'
 on conflict (id) do update set
   role = 'developer',
+  username = 'ian.bandaesse24@gmail.com',
   is_active = true;
