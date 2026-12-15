@@ -1,0 +1,6 @@
+{
+  "name": "Sistem Absensi Sekolah QR",
+  "description": "Sistem absensi sekolah berbasis QR Code responsif untuk Developer, Kepala Sekolah, Guru, dan Petugas Piket.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
